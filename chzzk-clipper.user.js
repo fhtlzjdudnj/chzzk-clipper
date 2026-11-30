@@ -1,7 +1,10 @@
 // ==UserScript==
 // @name         치지직 클리퍼
 // @namespace    chzzk-clipper
-// @version      0.1
+// @homepageURL  https://github.com/fhtlzjdudnj/chzzk-clipper
+// @downloadURL  https://github.com/fhtlzjdudnj/chzzk-clipper/raw/main/chzzk-clipper.user.js
+// @updateURL    https://github.com/fhtlzjdudnj/chzzk-clipper/raw/main/chzzk-clipper.user.js
+// @version      0.2
 // @description  치지직 라이브와 VOD의 선택 구간을 미리 보고 브라우저에서 최대 500MB(또는 200MB) 파일로 저장합니다.
 // @match        https://chzzk.naver.com/*
 // @noframes
@@ -293,7 +296,7 @@
       </div>
       <footer>
         <div><div class="row clip-options"><output id="summary"></output>
-          <label class="row">용량 제한<select id="sizeLimit"><option value="500">500MB</option><option value="200">200MB</option></select></label>
+          <label class="row">용량 제한<select id="sizeLimit"><option value="0">원본 그대로</option><option value="500">500MB</option><option value="200">200MB</option></select></label>
           <label class="row">프레임<select id="frameRate"><option value="60">60fps</option><option value="30">30fps</option></select></label>
         </div><p id="status" role="status"></p></div>
         <button id="save" type="button" class="primary">MP4 저장</button>
@@ -619,7 +622,7 @@
   }
 
   function sizeLimitMB() {
-    return Number(sizeLimit.value);
+    return Number(sizeLimit.value) || Infinity;
   }
 
   function maxFps() {
@@ -660,7 +663,7 @@
     selectionFill.setAttribute('aria-valuetext', `${formatTime(start)}–${formatTime(end)}`);
     element('scaleStart').textContent = formatTime(viewStart);
     element('scaleEnd').textContent = formatTime(viewEnd);
-    element('summary').textContent = `${formatTime(end - start)} / ${MAX_CLIP_LABEL} · 최대 ${sizeLimitMB()}MB · ${maxFps()}fps`;
+    element('summary').textContent = `${formatTime(end - start)} / ${MAX_CLIP_LABEL} · ${Number.isFinite(sizeLimitMB()) ? `최대 ${sizeLimitMB()}MB` : '원본 그대로'} · ${maxFps()}fps`;
     renderPlayhead();
   }
 
@@ -1321,7 +1324,7 @@
       const next = following.get(url) ?? [];
       for (const candidate of next) {
         if (!prefetched.has(candidate)) {
-          if (prefetched.size >= 8) prefetched.delete(prefetched.keys().next().value);
+          if (prefetched.size >= 12) prefetched.delete(prefetched.keys().next().value);
           prefetched.set(candidate, fetch(candidate, { signal }).then(async response => {
             const length = Number(response.headers.get('content-length'));
             if (!response.ok || !length || length > 8_000_000) {
@@ -1367,7 +1370,7 @@
       if (!manifest.includes('#EXT-X-BYTERANGE') && !manifest.includes('#EXT-X-DEFINE')) {
         const segments = manifest.split(/\r?\n/).map(line => line.trim())
           .filter(line => line && !line.startsWith('#')).map(line => new URL(line, response.url || url).href);
-        segments.forEach((segment, index) => following.set(segment, segments.slice(index + 1, index + 4)));
+        segments.forEach((segment, index) => following.set(segment, segments.slice(index + 1, index + 7)));
       }
       if (!source.content || manifest.includes('#EXT-X-ENDLIST')) {
         if (source.content) playlists.set(url, response.clone());
@@ -1394,7 +1397,7 @@
       formatOptions: { hls: { offsetTimestampsByDateTime: false } },
       source: new UrlSource(source.url, {
         fetchFn: mediaFetcher(source, signal),
-        parallelism: 4,
+        parallelism: 6,
         getRetryDelay: (attempts, error) => signal.aborted || error instanceof AccessError || attempts >= 2 ? null : attempts,
       }),
     });
@@ -1430,8 +1433,8 @@
     const { Conversion } = mediaLibrary;
     const conversion = await Conversion.init({
       input, output, tracks: 'all',
-      copy: { mode: 'forced', boundaryPolicy: 'shrink', boundaryTolerance: forPreview ? 5 : 0.5,
-        shiftTolerance: forPreview ? 5 : 0.5 },
+      copy: { mode: 'forced', boundaryPolicy: 'shrink', boundaryTolerance: forPreview ? 5 : 2.5,
+        shiftTolerance: forPreview ? 5 : 2.5 },
       trim: { start: info.firstTimestamp + selection.start / 1000, end: info.firstTimestamp + selection.end / 1000 },
       video: track => track === info.picture ? {} : { discard: true },
       audio: track => track === info.sound ? {} : { discard: true },
