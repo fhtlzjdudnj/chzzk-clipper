@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/fhtlzjdudnj/chzzk-clipper
 // @downloadURL  https://github.com/fhtlzjdudnj/chzzk-clipper/raw/main/chzzk-clipper.user.js
 // @updateURL    https://github.com/fhtlzjdudnj/chzzk-clipper/raw/main/chzzk-clipper.user.js
-// @version      0.3
+// @version      0.4
 // @description  치지직 라이브와 VOD의 선택 구간을 미리 보고 브라우저에서 최대 500MB(또는 200MB) 파일로 저장합니다.
 // @match        https://chzzk.naver.com/*
 // @noframes
@@ -1432,9 +1432,12 @@
     })));
     const picked = pickVariant(variants, maxBytes, seconds);
     if (!picked) return null;
-    const sound = await picked.track.getPrimaryPairableAudioTrack();
-    const tracksToTrim = sound ? [picked.track, sound] : [picked.track];
-    return { ...info, picture: picked.track, sound, firstTimestamp: await input.getFirstTimestamp(tracksToTrim) };
+    return { ...info, picture: picked.track, sound: await picked.track.getPrimaryPairableAudioTrack() };
+  }
+
+  function keyframeRange(selection, keyStart, maxClip) {
+    if (keyStart == null || keyStart > selection.start || selection.start - keyStart > 2500) return selection;
+    return { ...selection, start: keyStart, end: Math.min(selection.end, keyStart + maxClip) };
   }
 
   async function copyClip(input, info, selection, settings, signal, forPreview = false) {
@@ -1448,6 +1451,9 @@
         info = await smallerVariant(input, info, maxBytes, seconds);
         if (!info) return null;
       }
+      const key = await new mediaLibrary.EncodedPacketSink(info.picture)
+        .getKeyPacket(info.firstTimestamp + selection.start / 1000, { metadataOnly: true }).catch(() => null);
+      selection = keyframeRange(selection, key && Math.floor((key.timestamp - info.firstTimestamp) * 1000), MAX_CLIP);
     }
     const { Mp4OutputFormat, Output, StreamTarget } = mediaLibrary;
     const chunks = [];
