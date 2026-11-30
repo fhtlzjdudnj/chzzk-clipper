@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/fhtlzjdudnj/chzzk-clipper
 // @downloadURL  https://github.com/fhtlzjdudnj/chzzk-clipper/raw/main/chzzk-clipper.user.js
 // @updateURL    https://github.com/fhtlzjdudnj/chzzk-clipper/raw/main/chzzk-clipper.user.js
-// @version      0.4
+// @version      0.6
 // @description  치지직 라이브와 VOD의 선택 구간을 미리 보고 브라우저에서 최대 500MB(또는 200MB) 파일로 저장합니다.
 // @match        https://chzzk.naver.com/*
 // @noframes
@@ -291,7 +291,7 @@
             <button id="insetPlacement" type="button" aria-label="삽입 화면 위치와 크기"
               title="드래그해 이동 · 모서리를 당겨 크기 조절" hidden></button>
           </div></div>
-          <label for="title" class="title">파일 이름<input id="title" type="text" maxlength="100" placeholder="선택 입력" spellcheck="false"></label>
+          <label for="title" class="title">제목<input id="title" type="text" maxlength="100" placeholder="선택 입력" spellcheck="false"></label>
         </section>
       </div>
       <footer>
@@ -464,7 +464,38 @@
     return session.badgeReady;
   }
 
-  function drawComposition(context, frames, badge, drawFrame) {
+  // Square layout: the typed title above the video in the badge's font, as the platform's own clip maker does.
+  function titleCaption(text) {
+    if (!text) return null;
+    const canvas = new OffscreenCanvas(720, 90);
+    const ctx = canvas.getContext('2d');
+    ctx.font = '400 58px "Sandoll Nemony2", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+    const chars = Array.from(text);
+    let line = text;
+    while (ctx.measureText(line).width > 660 && chars.length) {
+      chars.pop();
+      line = chars.join('') + '…';
+    }
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(line, canvas.width / 2, canvas.height / 2 + 2);
+    return canvas;
+  }
+
+  function updateCaption() {
+    if (!editor) return;
+    const session = editor;
+    const text = element('title').value.trim();
+    session.captionText = text;
+    document.fonts.load('400 58px "Sandoll Nemony2"', text || ' ').catch(() => []).then(() => {
+      if (session !== editor || session.captionText !== text) return;
+      session.caption = titleCaption(text);
+      if (session.layout === 'square') paintFrames();
+    });
+  }
+
+  function drawComposition(context, frames, badge, drawFrame, caption) {
     const { width, height } = context.canvas;
     if (frames.length === 1 && frames[0].dest[3] < 1) {
       context.fillStyle = '#141517';
@@ -479,6 +510,10 @@
     if (badge) {
       const badgeHeight = width * badge.height / badge.width;
       context.drawImage(badge, 0, Math.round(height * 0.79 - badgeHeight / 2), width, badgeHeight);
+    }
+    if (caption) {
+      const captionHeight = width * caption.height / caption.width;
+      context.drawImage(caption, 0, Math.round(height * 0.21 - captionHeight / 2), width, captionHeight);
     }
   }
 
@@ -550,7 +585,7 @@
     source.drawImage(frame, 0, 0, sourceCanvas.width, sourceCanvas.height);
     const target = resultCanvas.getContext('2d');
     drawComposition(target, compositionFrames(editor, videoWidth, videoHeight), editor.layout === 'square' && editor.badge,
-      (...coordinates) => target.drawImage(frame, ...coordinates));
+      (...coordinates) => target.drawImage(frame, ...coordinates), editor.layout === 'square' && editor.caption);
   }
 
   function focusTimeline() {
@@ -1306,6 +1341,14 @@
       ));
     } else {
       const manifest = new DOMParser().parseFromString(body, 'application/xml');
+      // Channels without the live-rewind HLS still get a TS playlist per quality here: cutting its 720p as-is
+      // beats re-encoding the 1080p MP4 when the clip is over the size limit. Its files need the master's token.
+      const master = Array.from(manifest.getElementsByTagNameNS('*', 'AdaptationSet'))
+        .find(set => set.getAttribute('mimeType') === 'video/mp2t')?.getAttribute('nvod:m3u');
+      if (master) {
+        const url = new URL(master, playback.url);
+        return { url, hls: true, token: url.search };
+      }
       tracks = Array.from(manifest.getElementsByTagNameNS('*', 'Representation'), (track) => ({
         href: Array.from(track.children).find((child) => child.localName === 'BaseURL')?.textContent.trim(),
         height: Number(track.getAttribute('height')),
@@ -1323,8 +1366,14 @@
     const following = new Map();
     const prefetched = new Map();
     const playlists = new Map();
+    const sign = href => {
+      if (!source.token) return href;
+      const signed = new URL(href);
+      if (!signed.search) signed.search = source.token;
+      return signed.href;
+    };
     return async (url, options) => {
-      url = String(url);
+      url = sign(String(url));
       const headers = new Headers(options?.headers);
       const requestSignal = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
       const playlist = source.hls && /\.m3u8(?:[?#]|$)/i.test(url);
@@ -1380,7 +1429,7 @@
       if (!manifest.startsWith('#EXTM3U') || !manifest.includes('#EXTINF:')) return response;
       if (!manifest.includes('#EXT-X-BYTERANGE') && !manifest.includes('#EXT-X-DEFINE')) {
         const segments = manifest.split(/\r?\n/).map(line => line.trim())
-          .filter(line => line && !line.startsWith('#')).map(line => new URL(line, response.url || url).href);
+          .filter(line => line && !line.startsWith('#')).map(line => sign(new URL(line, response.url || url).href));
         segments.forEach((segment, index) => following.set(segment, segments.slice(index + 1, index + 7)));
       }
       if (!source.content || manifest.includes('#EXT-X-ENDLIST')) {
@@ -1578,7 +1627,8 @@
         codec: 'avc', bitrate, frameRate: fps,
         processedWidth: width, processedHeight: height,
         process(sample) {
-          drawComposition(context, frames, selection.layout === 'square' && selection.badge, (...coordinates) => sample.draw(context, ...coordinates));
+          drawComposition(context, frames, selection.layout === 'square' && selection.badge, (...coordinates) => sample.draw(context, ...coordinates),
+            selection.layout === 'square' && selection.caption);
           return canvas;
         },
       } : { discard: true },
@@ -1790,6 +1840,7 @@
   });
   saveButton.addEventListener('click', saveClip);
   bindSetting(sizeLimit, SIZE_LIMIT_KEY);
+  element('title').addEventListener('input', updateCaption);
   bindSetting(frameRateSelect, FRAME_RATE_KEY);
   for (const button of layoutButtons) button.addEventListener('click', () => setLayout(button.dataset.layout));
   element('scale').addEventListener('click', () => {
