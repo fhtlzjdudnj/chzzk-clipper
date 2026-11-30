@@ -12,7 +12,7 @@
 ## 설치
 
 1. Chrome / Brave에 [Tampermonkey](https://www.tampermonkey.net/) 설치 (**사용자 스크립트 허용** 켜기)
-2. **[치지직 클리퍼 설치하기](https://github.com/fhtlzjdudnj/chzzk-clipper/raw/main/chzzk-clipper.user.js)** → **설치**
+2. **[치지직 클리퍼 설치하기](https://github.com/fhtlzjdudnj/chzzk-clipper/raw/main/chzzk-clipper.user.js)**
 3. 치지직 새로고침
 
 ## 사용법
