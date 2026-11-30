@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/fhtlzjdudnj/chzzk-clipper
 // @downloadURL  https://github.com/fhtlzjdudnj/chzzk-clipper/raw/main/chzzk-clipper.user.js
 // @updateURL    https://github.com/fhtlzjdudnj/chzzk-clipper/raw/main/chzzk-clipper.user.js
-// @version      0.2
+// @version      0.3
 // @description  치지직 라이브와 VOD의 선택 구간을 미리 보고 브라우저에서 최대 500MB(또는 200MB) 파일로 저장합니다.
 // @match        https://chzzk.naver.com/*
 // @noframes
@@ -507,7 +507,7 @@
     if (key === 'square' && !editor.badge) {
       const session = editor;
       session.badge = channelBadge('');
-      const details = session.live ? session.liveSource?.then(source => source.content) ?? Promise.resolve() : preferredVodDetails(session.id, session.listeners.signal);
+      const details = session.live ? liveChannel(session.id, session.listeners.signal) : preferredVodDetails(session.id, session.listeners.signal);
       details.then(content => {
         if (session === editor) updateBadge(session, content);
       }).catch(() => {});
@@ -1219,6 +1219,17 @@
     return content;
   }
 
+  async function liveChannel(id, signal) {
+    try {
+      const response = await fetch(`https://api.chzzk.naver.com/service/v1/channels/${id}`, { signal, credentials: 'include' });
+      const name = response.ok ? (await response.json()).content?.channelName : null;
+      return name ? { channel: { channelName: name } } : null;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return null;
+    }
+  }
+
   function editorHls(raw, requireDvr) {
     const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (requireDvr && !data?.meta?.liveRewind && !data?.live?.timeMachine) return null;
@@ -1653,6 +1664,7 @@
         const snapshot = await selection.liveSource;
         if (snapshot.error) throw snapshot.error;
         ({ source, input, info } = snapshot);
+        if (selection.layout === 'square') await updateBadge(selection, await liveChannel(selection.id, signal));
       } else {
         let content;
         try {
