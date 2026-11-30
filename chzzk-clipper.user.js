@@ -1403,19 +1403,48 @@
     });
   }
 
+  function pickVariant(variants, maxBytes, seconds) {
+    return variants
+      .filter(({ bitrate, width, height, keyOnly }) => bitrate > 0 && !keyOnly
+        && Math.abs(width / height - layouts.wide.ratio) <= 0.01 && bitrate * seconds / 8 <= maxBytes * 0.95)
+      .sort((a, b) => b.bitrate - a.bitrate)[0] ?? null;
+  }
+
+  async function smallerVariant(input, info, maxBytes, seconds) {
+    const tracks = (await input.getVideoTracks()).filter((track) => track !== info.picture);
+    const variants = await Promise.all(tracks.map(async (track) => ({
+      track,
+      bitrate: await track.getBitrate() ?? 0,
+      width: await track.getDisplayWidth(),
+      height: await track.getDisplayHeight(),
+      keyOnly: await track.hasOnlyKeyPackets(),
+    })));
+    const picked = pickVariant(variants, maxBytes, seconds);
+    if (!picked) return null;
+    const sound = await picked.track.getPrimaryPairableAudioTrack();
+    const tracksToTrim = sound ? [picked.track, sound] : [picked.track];
+    return { ...info, picture: picked.track, sound, firstTimestamp: await input.getFirstTimestamp(tracksToTrim) };
+  }
+
   async function copyClip(input, info, selection, settings, signal, forPreview = false) {
     const [cx, cy, scale] = selection.crops?.[0] ?? [];
-    const estimatedBytes = (info.videoBitrate * 1.1 + 192_000) * (selection.end - selection.start) / 8000;
-    if (!forPreview && (selection.layout !== 'wide' || cx !== 0.5 || cy !== 0.5 || scale !== 1
-        || Math.abs(info.width / info.height - layouts.wide.ratio) > 0.01
-        || estimatedBytes > settings.limitMB * 1_000_000)) return null;
+    const maxBytes = settings.limitMB * 1_000_000;
+    const seconds = (selection.end - selection.start) / 1000;
+    if (!forPreview) {
+      if (selection.layout !== 'wide' || cx !== 0.5 || cy !== 0.5 || scale !== 1
+          || Math.abs(info.width / info.height - layouts.wide.ratio) > 0.01) return null;
+      if ((info.videoBitrate * 1.1 + 192_000) * seconds / 8 > maxBytes) {
+        info = await smallerVariant(input, info, maxBytes, seconds);
+        if (!info) return null;
+      }
+    }
     const { Mp4OutputFormat, Output, StreamTarget } = mediaLibrary;
     const chunks = [];
     let size = 0;
     const target = new StreamTarget(new WritableStream({
       write({ data, position }) {
         signal.throwIfAborted();
-        if (position + data.byteLength > settings.limitMB * 1_000_000) {
+        if (position + data.byteLength > maxBytes) {
           throw new FileSizeError('원본 화질로 저장하면 파일 크기 제한을 넘습니다.');
         }
         chunks.push(new Blob([data]));
