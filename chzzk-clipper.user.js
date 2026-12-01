@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/fhtlzjdudnj/chzzk-clipper
 // @downloadURL  https://github.com/fhtlzjdudnj/chzzk-clipper/raw/main/chzzk-clipper.user.js
 // @updateURL    https://github.com/fhtlzjdudnj/chzzk-clipper/raw/main/chzzk-clipper.user.js
-// @version      0.6
+// @version      0.7
 // @description  치지직 라이브와 VOD의 선택 구간을 미리 보고 브라우저에서 최대 500MB(또는 200MB) 파일로 저장합니다.
 // @match        https://chzzk.naver.com/*
 // @noframes
@@ -23,6 +23,7 @@
   const SIZE_LIMIT_KEY = 'chzzk-vod-clip.sizeLimitMB';
   const FRAME_RATE_KEY = 'chzzk-vod-clip.maxFps';
   const INITIAL_RANGE = 60_000;
+  const LIVE_EDGE_MARGIN = 6_000;
   const FIRST_PASS_BUDGET = 0.9;
   const layouts = {
     wide: { ratio: 16 / 9, slots: [{ dest: [0, 0, 1, 1], crop: [0.5, 0.5, 1] }] },
@@ -866,12 +867,12 @@
         if (editor === session) {
           session.liveOffset = snapshot.offset;
           session.availableStart = 0;
-          session.duration = snapshot.duration;
+          session.duration = Math.max(MIN_RANGE, snapshot.duration - LIVE_EDGE_MARGIN);
           const cursor = clamp(session.originalTime * 1000 + snapshot.offset,
-            Math.min(snapshot.duration, Math.max(INITIAL_RANGE, snapshot.duration - TIMELINE_LOOKAHEAD + INITIAL_RANGE)), snapshot.duration);
+            Math.min(session.duration, Math.max(INITIAL_RANGE, session.duration - TIMELINE_LOOKAHEAD + INITIAL_RANGE)), session.duration);
           session.end = Math.round(cursor);
           session.start = Math.max(0, session.end - INITIAL_RANGE);
-          if (session.end < MIN_RANGE) session.end = Math.min(INITIAL_RANGE, snapshot.duration);
+          if (session.end < MIN_RANGE) session.end = Math.min(INITIAL_RANGE, session.duration);
           session.scrubTime = session.start;
           focusTimeline();
           renderRange();
